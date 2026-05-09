@@ -1,0 +1,95 @@
+---
+- name: Install_repo | Ensure Zabbix-agent repository for os (Ubuntu amd64)
+  ansible.builtin.set_fact:
+    zabbix_agent_apt_repository:
+      - "https://repo.zabbix.com/zabbix/{{ zabbix_agent_main_version }}/{{ ansible_distribution.lower() }}/"
+      - "{{ ansible_distribution_release }}"
+      - "main"
+  when: ansible_distribution in ["Ubuntu", "Debian"] and ansible_machine != "aarch64"
+  tags:
+    - zabbix_agent
+
+- name: Install_repo | Ensure Zabbix-agent repository for os (Ubuntu arm64)
+  ansible.builtin.set_fact:
+    zabbix_agent_apt_repository:
+      - "https://repo.zabbix.com/zabbix/{{ zabbix_agent_main_version }}/{{ ansible_distribution.lower() }}-arm64/"
+      - "{{ ansible_distribution_release }}"
+      - "main"
+  when: ansible_distribution in ["Ubuntu", "Debian"] and ansible_machine == "aarch64"
+  tags:
+    - zabbix_agent
+
+# In releases older Ubuntu 22.04, /etc/apt/keyrings does not exist by default.
+# It SHOULD be created with permissions 0755 if it is needed and does not already exist.
+# See: https://wiki.debian.org/DebianRepository/UseThirdParty
+- name: Install_repo | Ensure /etc/apt/keyrings/ on older versions < 22 (Ubuntu)
+  ansible.builtin.file:
+    path: /etc/apt/keyrings/
+    state: directory
+    mode: '0755'
+  when:
+    - ansible_distribution == "Ubuntu"
+    - ansible_distribution_major_version < "22"
+  tags:
+    - zabbix_agent
+
+- name: Install_repo | Check if Zabbix GPG key is already installed
+  ansible.builtin.stat:
+    path: "{{ zabbix_agent_gpg_key__ }}"
+  register: zabbix_gpg_key
+  tags:
+    - zabbix_agent
+
+- name: Install_repo | Ensure download gpg key (Ubuntu)
+  ansible.builtin.get_url:
+    url: https://repo.zabbix.com/zabbix-official-repo.key
+    dest: "{{ zabbix_agent_gpg_key__ }}"
+    mode: '0644'
+    force: true
+  changed_when: false
+  when: ansible_distribution in ["Ubuntu", "Debian"] and not zabbix_gpg_key.stat.exists
+  tags:
+    - zabbix_agent
+
+- name: Install_repo | Ensure repository installed (Ubuntu)
+  ansible.builtin.apt_repository:
+    repo: "{{ item }} [signed-by={{ zabbix_agent_gpg_key__ }}] {{ zabbix_agent_apt_repository | join(' ') }}"
+    state: present
+    filename: zabbix
+  with_items:
+    - deb-src
+    - deb
+  when: ansible_distribution in ["Ubuntu", "Debian"]
+  notify: Ubuntu | Run apt-get clean
+  tags:
+    - zabbix_agent
+
+- name: Install_repo | Ensure download gpg key (Rocky 9.X)
+  ansible.builtin.get_url:
+    url: https://repo.zabbix.com/RPM-GPG-KEY-ZABBIX-B5333005
+    dest: "{{ zabbix_agent_gpg_key__ }}"
+    mode: '0644'
+    force: true
+  changed_when: false
+  when:
+    - ansible_distribution == "Rocky"
+    - ansible_distribution_major_version == "9"
+    - not zabbix_gpg_key.stat.exists
+  tags:
+    - zabbix_agent
+
+- name: Install_repo | Ensure repository installed (Rocky 9.X)
+  ansible.builtin.yum_repository:
+    name: zabbix
+    description: Zabbix Official Repository - $basearch
+    baseurl: https://repo.zabbix.com/zabbix/{{ zabbix_agent_main_version }}/rhel/9/$basearch/
+    gpgkey: file://{{ zabbix_agent_gpg_key__ }}
+    enabled: true
+    gpgcheck: true
+    repo_gpgcheck: false
+    state: present
+  when:
+    - ansible_distribution == "Rocky"
+    - ansible_distribution_major_version == "9"
+  tags:
+    - zabbix_agent

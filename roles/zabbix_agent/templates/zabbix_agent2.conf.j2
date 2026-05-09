@@ -1,0 +1,25 @@
+#
+# {{ ansible_managed }}
+# Manual customization of this file is not recommended.
+
+Server={{ zabbix_agent_server_ip }}
+ServerActive={{ zabbix_agent_server_ip }}:{{ zabbix_agent_server_port |d ('10051') }}
+Hostname={{ zabbix_agent_hostname }}
+ListenIP={{ zabbix_listen_ip | default (ansible_default_ipv4.address) }}
+PidFile=/var/run/zabbix/zabbix_agent2.pid
+LogFile=/var/log/zabbix/zabbix_agent2.log
+LogFileSize=1
+PluginSocket=/run/zabbix/agent.plugin.sock
+RefreshActiveChecks=300
+{% if zabbix_agent_metadata_list %}
+HostMetadata={{ zabbix_agent_metadata_list | join(' ') }}
+{% endif %}
+Include=/etc/zabbix/zabbix_agent2.d/*.conf
+Include=/etc/zabbix/zabbix_agent2.d/plugins.d/*.conf
+{% if 'redis' in zabbix_agent_metadata_list %}
+Plugins.Redis.Sessions.Redis1.Uri=tcp://{{ zabbix_redis_listen_ip | default ('localhost') }}:6379
+Plugins.Redis.Sessions.Redis1.Password={{ redis_zabbix_password }}
+{% endif %}
+{% if 'clickhouse' in zabbix_agent_metadata_list or zabbix_agent_allow_key is defined %}
+AllowKey=system.run[*]
+{% endif %}

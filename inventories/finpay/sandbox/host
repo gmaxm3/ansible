@@ -1,0 +1,4 @@
+kapowai.finpaybank.test.api ansible_host=10.201.33.10 ansible_port=22
+kapowai.finpaybank.test.esb ansible_host=10.201.34.10 ansible_port=22
+kapowai.finpaybank.dev.db_master ansible_host=10.201.3.10 ansible_port=22
+kapowai.finpaybank.test.db_slave ansible_host=10.201.35.10 ansible_port=22

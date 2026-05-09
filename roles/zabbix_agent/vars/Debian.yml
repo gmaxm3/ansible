@@ -1,0 +1,2 @@
+---
+zabbix_agent_gpg_key__: /etc/apt/keyrings/zabbix-official-repo.asc

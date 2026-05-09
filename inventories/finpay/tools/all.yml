@@ -1,0 +1,4 @@
+---
+## zabbix_agent
+zabbix_agent_server_ip: 172.29.241.41
+zabbix_agent_hostname: "{{ ansible_hostname }}.test"

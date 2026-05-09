@@ -1,0 +1,103 @@
+#!/bin/bash
+set -euo pipefail
+
+IFACE="${IFACE:-tun0}"
+DURATION="${DURATION:-5}"
+PACKETS="${PACKETS:-5000}"
+THRESHOLD_PEERS="${THRESHOLD_PEERS:-50}"
+THRESHOLD_BT_BYTES="${THRESHOLD_BT_BYTES:-65536}"
+EXCLUDE_QUIC="${EXCLUDE_QUIC:-1}"
+VPN_PREFIX="${VPN_PREFIX:-10.}"
+STATUS_FILE="${STATUS_FILE:-/var/log/openvpn/openvpn-status.log}"
+
+MODE="${1:-both}"
+
+BPF='tcp or udp'
+EXCLUDE='not (udp and (dst port 53 or dst port 123))'
+if [[ "$EXCLUDE_QUIC" == "1" ]]; then
+  EXCLUDE="$EXCLUDE and not (udp and dst port 443)"
+fi
+
+RAW="$(timeout "$DURATION" tcpdump -i "$IFACE" -nn -tt -c "$PACKETS" "$BPF and $EXCLUDE" 2>/dev/null || true)"
+
+if [[ -z "$RAW" ]]; then
+  case "$MODE" in
+    count) echo 0 ;;
+    list) echo "none" ;;
+    both) echo -e "count=0\noffenders=none" ;;
+    *) echo -e "count=0\noffenders=none" ;;
+  esac
+  exit 0
+fi
+
+awk -v thrp="$THRESHOLD_PEERS" -v thrb="$THRESHOLD_BT_BYTES" -v mode="$MODE" -v vpnpre="$VPN_PREFIX" '
+  FNR==NR{
+    if ($0 ~ /^ROUTING TABLE/) { rt=1; next }
+    if (rt && ($0 ~ /^GLOBAL STATS/ || $0 ~ /^END/ || $0 ~ /^$/)) { rt=0 }
+    if (rt && $0 !~ /^ROUTING TABLE/){
+      n=split($0,a,","); if(n>=2){ ip=a[1]; cn=a[2]; gsub(/\r/,"",cn); ip2cn[ip]=cn }
+    }
+    next
+  }
+  function is_bt_port(p) { return ((p>=6881 && p<=6999) || p==51413 || p==6969) }
+  function ip_only(ep,   a){ split(ep,a,"."); return a[1]"."a[2]"."a[3]"."a[4] }
+  function port_only(ep, a){ n=split(ep,a,"."); return a[n] }
+  function is_vpn_ip(ip){ return (index(ip,vpnpre)==1) }
+
+  / IP /{
+    src=$3; dst=$5; sub(/:$/,"",dst)
+    src_ip = ip_only(src); dst_ip = ip_only(dst)
+    src_pt = port_only(src); dst_pt = port_only(dst)
+    client=""; peer=""; peer_port=""
+    if (is_vpn_ip(src_ip)) { client=src_ip; peer=dst_ip; peer_port=dst_pt }
+    else if (is_vpn_ip(dst_ip)) { client=dst_ip; peer=src_ip; peer_port=src_pt }
+    else next
+    key = client "|" peer "|" peer_port
+    is_udp = ($0 ~ / UDP,/)
+    plen=0
+    if (match($0, /length ([0-9]+)/, m)) plen=m[1]
+    if (is_udp) {
+      if (!(key in seen_udp)) { seen_udp[key]=1; udp_unique[client]++ }
+    } else {
+      if (!(key in seen_tcp)) { seen_tcp[key]=1; tcp_unique[client]++ }
+    }
+    if (is_bt_port(peer_port)) {
+      bt_hits[client]++
+      bt_bytes[client]+=plen
+    }
+    all_clients[client]=1
+  }
+  END{
+    offenders=0
+    for (ip in all_clients) {
+      tu=(ip in tcp_unique)?tcp_unique[ip]:0
+      uu=(ip in udp_unique)?udp_unique[ip]:0
+      bh=(ip in bt_hits)?bt_hits[ip]:0
+      bb=(ip in bt_bytes)?bt_bytes[ip]:0
+      peers=tu+uu
+      suspicious = (peers>=thrp) || (bh>0 && (peers>=int(thrp/4) || bb>=thrb))
+      if (suspicious) {
+        offenders++
+        details[ip]=tu "|" uu "|" bh "|" peers "|" bb
+      }
+    }
+    if (mode=="count") { print offenders; exit }
+    if (mode=="list") {
+      if (offenders==0) { print "none"; exit }
+      for (ip in details) {
+        split(details[ip],m,"|")
+        uname=(ip in ip2cn)?ip2cn[ip]:"unknown"
+        printf "%s[%s] tcp=%s udp=%s bt_hits=%s peers=%s bt_bytes=%s\n", ip,uname,m[1],m[2],m[3],m[4],m[5]
+      }
+      exit
+    }
+    printf "count=%d\n", offenders
+    if (offenders==0) { print "offenders=none"; exit }
+    print "offenders:"
+    for (ip in details) {
+      split(details[ip],m,"|")
+      uname=(ip in ip2cn)?ip2cn[ip]:"unknown"
+      printf "  - %s[%s] (tcp=%s, udp=%s, bt_hits=%s, peers=%s, bt_bytes=%s)\n", ip,uname,m[1],m[2],m[3],m[4],m[5]
+    }
+  }
+' "$STATUS_FILE" - <<< "$RAW"

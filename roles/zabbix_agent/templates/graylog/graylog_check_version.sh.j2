@@ -1,0 +1,42 @@
+#!/bin/bash
+
+ZABBIX_PROXY_IP="{{ zabbix_agent_server_ip }}"
+ZABBIX_HOST="{{ zabbix_agent_hostname }}"
+
+TOKEN="{{ zabbix_monitoring['graylog_zabbix_user_token'] }}"
+
+cluster_data=$(curl -s -u "$TOKEN:token" -H 'Accept: application/json' "http://127.0.0.1:9000/api/system")
+graylog_version_check=$(curl -s https://versioncheck.graylog.com/check)
+
+declare -A METRICS
+
+current_graylog_version_full=$(jq -r '.version' <<< "$cluster_data")
+current_graylog_version=$(awk -F. '{print $1"."$2}' <<< "$current_graylog_version_full")
+current_graylog_version_major=$(awk -F. '{print $1}' <<< "$current_graylog_version_full")
+current_graylog_version_minor=$(awk -F. '{print $2}' <<< "$current_graylog_version_full")
+
+available_graylog_version_major=$(jq -r '.version.major' <<< "$graylog_version_check")
+available_graylog_version_minor=$(jq -r '.version.minor' <<< "$graylog_version_check")
+METRICS[available_graylog_version]="$available_graylog_version_major.$available_graylog_version_minor"
+METRICS[available_graylog_version_released_date]=$(jq -r '.released_at' <<< "$graylog_version_check")
+
+need_update=0
+
+if [[ "$current_graylog_version" != "${METRICS[available_graylog_version]}" ]]; then
+    need_update=1
+else
+    need_update=0
+fi
+
+METRICS[need_update]="$need_update"
+
+#only for debug
+#for key in "${!METRICS[@]}"; do
+#    echo "$key = ${METRICS[$key]}"
+#done
+
+zabbix_sender -z "$ZABBIX_PROXY_IP" -s "$ZABBIX_HOST" -i <(
+  for key in "${!METRICS[@]}"; do
+    echo "$ZABBIX_HOST graylog.${key} ${METRICS[$key]}"
+  done
+)

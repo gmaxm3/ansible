@@ -1,0 +1,105 @@
+---
+- name: Zabbix agent | Set platform/version specific variables
+  ansible.builtin.include_vars: "{{ zabbix_agent_vars_file__ }}"
+  loop:
+    - "{{ ansible_facts['os_family'] }}.yml"
+    - "{{ ansible_facts['distribution'] }}.yml"
+    - "{{ ansible_facts['distribution'] }}_{{ ansible_facts['distribution_major_version'] }}.yml"
+    - "{{ ansible_facts['distribution'] }}_{{ ansible_facts['distribution_version'] }}.yml"
+  vars:
+    zabbix_agent_vars_file__: "{{ role_path }}/vars/{{ item }}"
+  when: zabbix_agent_vars_file__ is file
+  tags:
+    - zabbix_agent
+
+## tmp block, for remove zabbix-agent version1
+- name: Zabbix agent | Gather installed package facts
+  ansible.builtin.package_facts:
+  tags:
+    - zabbix_agent
+
+- name: Zabbix agent | Check if zabbix-agent is installed
+  ansible.builtin.set_fact:
+    zabbix_agent_installed: "{{ 'zabbix-agent' in ansible_facts.packages }}"
+  tags:
+    - zabbix_agent
+
+- name: Zabbix agent | Remove zabbix-agent if installed
+  ansible.builtin.apt:
+    name: "{{ item }}"
+    state: absent
+    purge: true
+  with_items:
+    - zabbix-agent
+    - zabbix-get
+    - zabbix-sender
+  when: zabbix_agent_installed and ansible_distribution in ["Ubuntu", "Debian"]
+  tags:
+    - zabbix_agent
+
+- name: Zabbix agent | Remove directory if zabbix-agent is installed
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  with_items:
+    - /etc/zabbix
+    - /var/log/zabbix
+  when: zabbix_agent_installed and ansible_distribution in ["Ubuntu", "Debian"]
+  tags:
+    - zabbix_agent
+### end tmp block
+
+- name: Zabbix agent | Ensure Zabbix-agent repo
+  ansible.builtin.import_tasks: "install_repo.yml"
+  tags:
+    - zabbix_agent
+
+- name: Zabbix agent | Ensure Zabbix-agent package
+  ansible.builtin.import_tasks: "install.yml"
+  tags:
+    - zabbix_agent
+
+- name: Zabbix agent | Import tasks for Mysql monitoring
+  ansible.builtin.import_tasks: "mysql.yml"
+  when:
+    - zabbix_agent_metadata_list | select('match', 'mysql_zabbix_agent2(_replica)?') | list | length > 0
+  tags:
+    - zabbix_agent
+    - zabbix_agent_macro
+    - zabbix_agent_trigger
+
+- name: Zabbix agent | Import tasks for Mysql monitoring
+  ansible.builtin.import_tasks: "mysql_status.yml"
+  when:
+    - zabbix_agent_metadata_list | select('match', 'mysql_status') | list | length > 0
+  tags:
+    - zabbix_agent
+
+- name: Zabbix agent | Import restart Confluecne script
+  ansible.builtin.import_tasks: "confluence_restart.yml"
+  when:
+    - zabbix_agent_confluence_restart | default(false) | bool
+  tags:
+    - zabbix_agent
+    - zabbix_agent_confluence
+
+- name: Zabbix agent | Configure Zabbix-agent
+  ansible.builtin.import_tasks: "config.yml"
+  tags:
+    - zabbix_agent
+    - zabbix_agent_macro
+    - zabbix_agent_trigger
+
+- name: Zabbix agent | Import tasks for graylog monitoring
+  ansible.builtin.import_tasks: "graylog.yml"
+  when:
+    - (zabbix_agent_metadata_list | select('match', 'graylog_datanode') | list | length > 0) or
+      (zabbix_agent_metadata_list | select('match', 'graylog_server') | list | length > 0)
+  tags:
+    - zabbix_agent
+
+- name: Zabbix agent | Flush handlers early
+  ansible.builtin.meta: flush_handlers
+  tags:
+    - zabbix_agent
+    - zabbix_agent_mysql_vars_check

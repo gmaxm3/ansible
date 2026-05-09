@@ -1,0 +1,52 @@
+#!/bin/bash
+
+ZABBIX_PROXY_IP="{{ zabbix_agent_server_ip }}"
+ZABBIX_HOST="{{ zabbix_agent_hostname }}"
+
+TOKEN="{{ zabbix_monitoring['graylog_zabbix_user_token'] }}"
+
+json_data=$(curl -s -u "$TOKEN:token" -H 'Accept: application/json' -XGET http://127.0.0.1:9000/api/system/metrics)
+cluster_data=$(curl -s -u "$TOKEN:token" -H 'Accept: application/json' "http://127.0.0.1:9000/api/system")
+
+declare -A METRICS
+
+METRICS[journal_append_rate]=$(jq -r '.gauges["org.graylog2.journal.append.1-sec-rate"].value' <<< "$json_data")
+METRICS[journal_read_rate]=$(jq -r '.gauges["org.graylog2.journal.read.1-sec-rate"].value' <<< "$json_data")
+METRICS[journal_unprocessed_messages]=$(jq -r '.gauges["org.graylog2.journal.entries-uncommitted"].value' <<< "$json_data")
+METRICS[journal_size_current]=$(jq -r '.gauges["org.graylog2.journal.size"].value' <<< "$json_data")
+METRICS[journal_size_limit]=$(jq -r '.gauges["org.graylog2.journal.size-limit"].value' <<< "$json_data")
+METRICS[journal_utilization_ratio]=$(jq -r '.gauges["org.graylog2.journal.utilization-ratio"].value' <<< "$json_data")
+METRICS[throughput_input_rate]=$(jq -r '.gauges["org.graylog2.throughput.input.1-sec-rate"].value' <<< "$json_data")
+METRICS[throughput_output_rate]=$(jq -r '.gauges["org.graylog2.throughput.output.1-sec-rate"].value' <<< "$json_data")
+METRICS[jvm_heap_used]=$(jq -r '.gauges["jvm.memory.heap.used"].value' <<< "$json_data")
+METRICS[jvm_heap_max]=$(jq -r '.gauges["jvm.memory.heap.max"].value' <<< "$json_data")
+
+METRICS[node_is_leader]=$(jq -r '.is_leader' <<< "$cluster_data")
+METRICS[node_lb_status]=$(jq -r '.lb_status' <<< "$cluster_data")
+METRICS[node_is_processing]=$(jq -r '.is_processing' <<< "$cluster_data")
+METRICS[node_started_at]=$(jq -r '.started_at' <<< "$cluster_data")
+METRICS[node_version]=$(jq -r '.version' <<< "$cluster_data")
+METRICS[node_lifecycle]=$(jq -r '.lifecycle' <<< "$cluster_data")
+
+METRICS[buffers.input.size]=$(jq -r '.gauges["org.graylog2.buffers.input.size"].value' <<< "$json_data")
+METRICS[buffers.input.usage]=$(jq -r '.gauges["org.graylog2.buffers.input.usage"].value' <<< "$json_data")
+METRICS[buffers.input.usage.percents]=$(echo "$((${METRICS[buffers.input.usage]} * 100 / ${METRICS[buffers.input.size]}))" | awk '{printf "%.0f", $1}')
+
+METRICS[buffers.process.size]=$(jq -r '.gauges["org.graylog2.buffers.process.size"].value' <<< "$json_data")
+METRICS[buffers.process.usage]=$(jq -r '.gauges["org.graylog2.buffers.process.usage"].value' <<< "$json_data")
+METRICS[buffers.process.usage.percents]=$(echo "$((${METRICS[buffers.process.usage]} * 100 / ${METRICS[buffers.process.size]}))" | awk '{printf "%.0f", $1}')
+
+METRICS[buffers.output.size]=$(jq -r '.gauges["org.graylog2.buffers.output.size"].value' <<< "$json_data")
+METRICS[buffers.output.usage]=$(jq -r '.gauges["org.graylog2.buffers.output.usage"].value' <<< "$json_data")
+METRICS[buffers.output.usage.percents]=$(echo "$((${METRICS[buffers.output.usage]} * 100 / ${METRICS[buffers.output.size]}))" | awk '{printf "%.0f", $1}')
+
+#only for debug
+#for key in "${!METRICS[@]}"; do
+#    echo "$key = ${METRICS[$key]}"
+#done
+
+zabbix_sender -z "$ZABBIX_PROXY_IP" -s "$ZABBIX_HOST" -i <(
+  for key in "${!METRICS[@]}"; do
+    echo "$ZABBIX_HOST graylog.${key} ${METRICS[$key]}"
+  done
+)

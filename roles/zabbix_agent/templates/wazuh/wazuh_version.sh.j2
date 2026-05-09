@@ -1,0 +1,13 @@
+#!/bin/bash
+
+ZABBIX_PROXY_IP="{{ zabbix_agent_server_ip }}"
+
+wazuh_control_file="/var/ossec/bin/wazuh-control"
+
+if [[ -f "$wazuh_control_file" ]]; then
+   wazuh_version=$("$wazuh_control_file" info | head -n1 | sed -E 's/^WAZUH_VERSION="v([^"]+)".*/\1/')
+else
+   wazuh_version="No wazuh-control file"
+fi
+
+zabbix_sender -s "{{ zabbix_agent_hostname }}" -z $ZABBIX_PROXY_IP -k wazuh.version -o "$wazuh_version"

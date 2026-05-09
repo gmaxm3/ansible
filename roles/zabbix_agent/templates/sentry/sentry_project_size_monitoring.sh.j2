@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ZABBIX_PROXY_IP="{{ zabbix_agent_server_ip }}"
+
+RESULT=$(
+docker exec -i sentry-self-hosted-postgres-1 psql -U postgres -A -t -q -X -v ON_ERROR_STOP=1 -c "
+WITH total_size AS (
+        SELECT pg_total_relation_size('public.nodestore_node') AS size_bytes
+      ),
+      project_events AS (
+        SELECT
+          p.slug AS project,
+          COUNT(*) AS approx_events
+        FROM sentry_groupedmessage gm
+        JOIN sentry_project p ON gm.project_id = p.id
+        GROUP BY p.slug
+      ),
+      total_events AS (
+        SELECT SUM(approx_events) AS total_count FROM project_events
+      ),
+      ranked AS (
+        SELECT
+          pe.project,
+          pe.approx_events,
+          ROUND(
+            (pe.approx_events::numeric / NULLIF(te.total_count,0))
+            * ts.size_bytes / 1024 / 1024 / 1024,
+            2
+          ) AS approx_size_gb
+        FROM project_events pe
+        CROSS JOIN total_events te
+        CROSS JOIN total_size ts
+        ORDER BY approx_size_gb DESC
+      ),
+      arr AS (
+        SELECT
+          COALESCE(array_agg(to_jsonb(ranked)), ARRAY[]::jsonb[]) AS projects_arr
+        FROM ranked
+      )
+      SELECT jsonb_build_object(
+        'projects',
+          to_jsonb(projects_arr)
+      )
+      FROM arr;"  | tr -d '\r'| jq '.projects'
+)
+
+# only for debug
+# echo "$RESULT"
+
+zabbix_sender -s "{{ zabbix_agent_hostname }}" -z $ZABBIX_PROXY_IP -k get.sentry-project-approx-size.json -o "$RESULT"

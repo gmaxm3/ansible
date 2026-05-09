@@ -1,0 +1,18 @@
+#!/bin/bash
+
+
+CLICKHOUSE_HOST="{{ zabbix_agent_clickhouse_host }}"
+CLICKHOUSE_PORT="{{ zabbix_agent_clickhouse_port }}"
+CLICKHOUSE_USER="{{ zabbix_agent_clickhouse_user }}"
+CLICKHOUSE_DB="default"
+
+QUERY="SELECT 1"
+
+RESULT=$(clickhouse-client --host=$CLICKHOUSE_HOST --port=$CLICKHOUSE_PORT --user=$CLICKHOUSE_USER --query="$QUERY" --database=$CLICKHOUSE_DB 2>&1)
+
+if [[ $? -eq 0 ]]; then
+    echo "1"
+else
+    echo "0"
+    echo "$RESULT" >&2
+fi

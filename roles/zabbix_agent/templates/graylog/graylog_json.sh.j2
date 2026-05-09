@@ -1,0 +1,56 @@
+#!/bin/bash
+
+zabbix_server="{{ zabbix_agent_server_ip }}"
+hostname="{{ zabbix_agent_hostname }}"
+graylog_token="{{ zabbix_agent_monitoring_graylog_token }}"
+graylog_url="{{ zabbix_agent_monitoring_graylog_url }}"
+graylog_query="{{ zabbix_agent_graylog_query }}"
+
+lld_json='['
+
+check_logs_on_host() {
+  local log_file_path=$1
+  if [[ -f "$log_file_path" ]]; then
+    local line_count=$(wc -l < "$log_file_path")
+    if [[ "$line_count" -gt 0 ]]; then
+      echo 1
+    else
+      echo 0
+    fi
+  else
+    echo 0
+  fi
+}
+
+check_logs_in_graylog() {
+  local graylog_stream_id=$1
+  local graylog_time_range=$2
+  local result=$(curl -s -u "$graylog_token:token" "$graylog_url/api/search/messages?query=$graylog_query&streams=$graylog_stream_id&timerange=$graylog_time_range&fields=source&size=2")
+  local line_count=$(echo "$result" | grep -o '\["[^]]*"\]' | wc -l)
+  if [[ "$line_count" -gt 0 ]]; then
+    echo 1
+  else
+    echo 0
+  fi
+}
+
+{% for check in zabbix_agent_graylog_delivery_check %}
+log_file_path="{{ check.log_file_path }}"
+graylog_stream_id="{{ check.graylog_stream_id }}"
+graylog_time_range="{{ zabbix_agent_graylog_time_range }}"
+
+result_check_on_host=$(check_logs_on_host "$log_file_path")
+result_check_in_graylog=$(check_logs_in_graylog "$graylog_stream_id" "$graylog_time_range")
+
+lld_json+='{"ITEMNAME":"{{ check.name }}","CHECKGRAYLOG":"'$result_check_in_graylog'","CHECKONHOST":"'$result_check_on_host'"}'
+
+{% if not loop.last %}
+lld_json+=','
+{% endif %}
+{% endfor %}
+
+lld_json+=']'
+
+# echo "$lld_json"
+
+zabbix_sender -s $hostname -z $zabbix_server -k get_log_statistic_json -o "${lld_json[*]}"

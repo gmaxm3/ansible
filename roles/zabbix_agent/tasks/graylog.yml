@@ -1,0 +1,187 @@
+---
+- name: Graylog | Copy graylog server metrics script
+  ansible.builtin.template:
+    src: graylog/graylog_server_metrics.sh.j2
+    dest: "/etc/zabbix/graylog_server_metrics.sh"
+    owner: root
+    group: root
+    mode: '0750'
+  when:
+    - zabbix_agent_metadata_list | select('match', 'graylog_server.*') | list | length > 0
+  tags:
+    - zabbix_agent
+
+- name: Graylog | Ensure graylog_server_metrics cronjob present
+  ansible.builtin.cron:
+    name: 'graylog_server_metrics'
+    minute: '*/5'
+    hour: '*'
+    day: '*'
+    month: '*'
+    weekday: '*'
+    job: "/etc/zabbix/graylog_server_metrics.sh > /dev/null 2>&1"
+  when:
+    - zabbix_agent_metadata_list | select('match', 'graylog_server.*') | list | length > 0
+  tags:
+    - zabbix_agent
+
+- name: Graylog | Copy graylog server indices script
+  ansible.builtin.template:
+    src: graylog/graylog_server_indices.sh.j2
+    dest: "/etc/zabbix/graylog_server_indices.sh"
+    owner: root
+    group: root
+    mode: '0750'
+  when:
+    - zabbix_agent_metadata_list | select('match', 'graylog_server.*') | list | length > 0
+    - graylog_server_is_leader == "true"
+  tags:
+    - zabbix_agent
+
+- name: Graylog | Ensure graylog_server_indices cronjob present
+  ansible.builtin.cron:
+    name: 'graylog_server_indices'
+    minute: '1,21,41'
+    hour: '*'
+    day: '*'
+    month: '*'
+    weekday: '*'
+    job: "/etc/zabbix/graylog_server_indices.sh > /dev/null 2>&1"
+  when:
+    - zabbix_agent_metadata_list | select('match', 'graylog_server.*') | list | length > 0
+    - graylog_server_is_leader == "true"
+  tags:
+    - zabbix_agent
+
+- name: Graylog | Copy graylog datanode metrics script
+  ansible.builtin.template:
+    src: graylog/graylog_datanode_metrics.sh.j2
+    dest: "/etc/zabbix/graylog_datanode_metrics.sh"
+    owner: root
+    group: root
+    mode: '0750'
+  when:
+    - zabbix_agent_metadata_list | select('match', 'graylog_datanode.*') | list | length > 0
+  tags:
+    - zabbix_agent
+
+- name: Graylog | Ensure graylog_datanode_metrics cronjob present
+  ansible.builtin.cron:
+    name: 'graylog_datanode_metrics'
+    minute: '*/5'
+    hour: '*'
+    day: '*'
+    month: '*'
+    weekday: '*'
+    job: "/etc/zabbix/graylog_datanode_metrics.sh > /dev/null 2>&1"
+  when:
+    - zabbix_agent_metadata_list | select('match', 'graylog_datanode.*') | list | length > 0
+  tags:
+    - zabbix_agent
+
+- name: Graylog | Copy graylog server stream throughput script
+  ansible.builtin.template:
+    src: graylog/graylog_stream_throughput_1min_rate.sh.j2
+    dest: "/etc/zabbix/graylog_stream_throughput_1min_rate.sh"
+    owner: root
+    group: root
+    mode: '0750'
+  when:
+    - zabbix_agent_metadata_list | select('match', 'graylog_server.*') | list | length > 0
+    - graylog_server_is_leader == "true"
+  tags:
+    - zabbix_agent
+
+- name: Graylog | Ensure stream throughput metrics cronjob present
+  ansible.builtin.cron:
+    name: 'graylog_stream_throughput'
+    minute: '*/1'
+    hour: '*'
+    day: '*'
+    month: '*'
+    weekday: '*'
+    job: "/etc/zabbix/graylog_stream_throughput_1min_rate.sh > /dev/null 2>&1"
+  when:
+    - zabbix_agent_metadata_list | select('match', 'graylog_server.*') | list | length > 0
+    - graylog_server_is_leader == "true"
+  tags:
+    - zabbix_agent
+
+- name: Graylog | Copy graylog check version script
+  ansible.builtin.template:
+    src: graylog/graylog_check_version.sh.j2
+    dest: "/etc/zabbix/graylog_check_version.sh"
+    owner: root
+    group: root
+    mode: '0750'
+  when:
+    - zabbix_agent_metadata_list | select('match', 'graylog_server.*') | list | length > 0
+    - graylog_server_is_leader == "true"
+  tags:
+    - zabbix_agent
+
+- name: Graylog | Ensure graylog check version cronjob present
+  ansible.builtin.cron:
+    name: 'graylog_check_version'
+    minute: '0'
+    hour: '14'
+    day: '*'
+    month: '*'
+    weekday: '*'
+    job: "/etc/zabbix/graylog_check_version.sh > /dev/null 2>&1"
+  when:
+    - zabbix_agent_metadata_list | select('match', 'graylog_server.*') | list | length > 0
+    - graylog_server_is_leader == "true"
+  tags:
+    - zabbix_agent
+
+- name: Graylog | Create directory for graylog certificates
+  ansible.builtin.file:
+    path: "/etc/ssl/graylog"
+    state: directory
+    owner: root
+    group: root
+    mode: '0750'
+  when:
+    - zabbix_agent_metadata_list | select('match', 'graylog_datanode.*') | list | length > 0
+  tags:
+    - zabbix_agent
+
+- name: Graylog | Write graylog.crt to file from Vault
+  ansible.builtin.copy:
+    content: "{{ zabbix_monitoring['graylog.crt'] }}"
+    dest: "/etc/ssl/graylog/graylog.crt"
+    owner: root
+    group: root
+    mode: '0640'
+  no_log: true
+  when:
+    - zabbix_agent_metadata_list | select('match', 'graylog_datanode.*') | list | length > 0
+  tags:
+    - zabbix_agent
+
+- name: Graylog | Write graylog_ca.crt to file from Vault
+  ansible.builtin.copy:
+    content: "{{ zabbix_monitoring['graylog_ca.crt'] }}"
+    dest: "/etc/ssl/graylog/graylog_ca.crt"
+    owner: root
+    group: root
+    mode: '0640'
+  no_log: true
+  when:
+    - zabbix_agent_metadata_list | select('match', 'graylog_datanode.*') | list | length > 0
+  tags:
+    - zabbix_agent
+
+- name: Graylog | Write graylog.key to file from Vault
+  ansible.builtin.copy:
+    content: "{{ zabbix_monitoring['graylog.key'] }}"
+    dest: "/etc/ssl/graylog/graylog.key"
+    owner: root
+    group: root
+    mode: '0640'
+  no_log: true
+  when:
+    - zabbix_agent_metadata_list | select('match', 'graylog_datanode.*') | list | length > 0
+  tags:
+    - zabbix_agent

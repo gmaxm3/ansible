@@ -1,0 +1,47 @@
+#!/bin/bash
+
+ZABBIX_PROXY_IP="{{ zabbix_agent_server_ip }}"
+ZABBIX_HOST="{{ zabbix_agent_hostname }}"
+
+TOKEN="{{ zabbix_monitoring['graylog_zabbix_user_token'] }}"
+API="http://127.0.0.1:9000/api"
+AUTH="$TOKEN:token"
+
+streams_json=$(curl -s -u "$AUTH" "$API/streams?per_page=10000")
+
+stream_ids=$(jq -c '{metrics: [.streams[].id | "org.graylog2.plugin.streams.Stream."+ . + ".incomingMessages"]}' <<< "$streams_json")
+
+stream_metrics=$(curl -s -u "$AUTH" -X POST "$API/cluster/metrics/multiple" \
+  -H 'Accept: application/json' -H 'Content-Type: application/json' -H 'X-Requested-By: cli' \
+  --data "$stream_ids")
+
+titles_dict=$(jq -c '
+  .streams
+  | map({key: .id, value: (.title // .id)})
+  | from_entries
+' <<< "$streams_json")
+
+stream_rates_json=$(
+  echo "$stream_metrics" \
+  | jq -c --argjson T "$titles_dict" '
+      def eps: 1e-6;
+      def safe:
+        if . == null or (type!="number") or (.!=.) then 0
+        elif (. >= -eps and . <= eps) then 0
+        else .
+        end;
+
+      [ .[] | .metrics[]? ]
+      | sort_by(.full_name)
+      | group_by(.full_name)
+      | map({
+          sid:   (.[0].full_name | capture("Stream\\.(?<sid>[^.]+)\\.") | .sid),
+          rate:  ((map(.metric.rate.one_minute | safe) | add) // 0 | round)
+        })
+      | map({ sid, title: ($T[.sid] // .sid), rate })
+      | sort_by(.rate) | reverse
+    '
+)
+
+#printf '%s\n' "$stream_rates_json" | jq
+zabbix_sender -s $ZABBIX_HOST -z $ZABBIX_PROXY_IP -k get.stream-one-minute-rate.json -o "$stream_rates_json"

@@ -1,0 +1,31 @@
+---
+- name: Install | Check if Zabbix agent2 is installed and get its version
+  ansible.builtin.set_fact:
+     zabbix_cur_ver__: "{{ ansible_facts.packages['zabbix-agent2'][0].version | regex_search('[1-9]\\.[0-9]') if 'zabbix-agent2' in ansible_facts.packages }}"
+  tags:
+     - zabbix_agent
+
+- name: Install | Installing zabbix-agent2
+  ansible.builtin.package:
+     name:
+        - zabbix-agent2
+        - zabbix-sender
+        - zabbix-get
+     update_cache: true
+     state: present
+  when: zabbix_cur_ver__ == ""
+  tags:
+     - zabbix_agent
+
+- name: Install | Update zabbix-agent2
+  ansible.builtin.package:
+     name:
+        - zabbix-agent2
+        - zabbix-agent2-plugin-*
+        - zabbix-sender
+        - zabbix-get
+     update_cache: true
+     state: latest # noqa package-latest
+  when: zabbix_cur_ver__ is not none and zabbix_cur_ver__ != '' and zabbix_cur_ver__ is version(zabbix_agent_main_version, '<')
+  tags:
+     - zabbix_agent

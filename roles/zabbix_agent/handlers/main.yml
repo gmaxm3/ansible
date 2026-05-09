@@ -1,0 +1,14 @@
+---
+- name: Restart zabbix-agent2
+  ansible.builtin.service:
+    name: zabbix-agent2
+    state: restarted
+
+- name: Ubuntu | Run apt-get clean
+  ansible.builtin.apt:
+    clean: true
+  notify: Ubuntu | Run apt-get update
+
+- name: Ubuntu | Run apt-get update
+  ansible.builtin.apt:
+    update_cache: true

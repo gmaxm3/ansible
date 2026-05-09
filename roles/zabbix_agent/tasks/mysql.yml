@@ -1,0 +1,160 @@
+---
+- name: MySql | Get info from SHOW REPLICA STATUS
+  community.mysql.mysql_query:
+    login_db: mysql
+    query: "SHOW REPLICA STATUS"
+    login_unix_socket: /run/mysqld/mysqld.sock
+  register: replica_status__
+  check_mode: false
+  tags:
+    - zabbix_agent
+
+- name: MySql | Identify source IP across all hosts
+  ansible.builtin.set_fact:
+    source_ip__: "{{ hostvars[item].ansible_host }}"
+  when:
+    - not hostvars[item].replica_status__.query_result.0
+  loop: "{{ zabbix_agent_mysql_group }}"
+  loop_control:
+    label: "{{ item }}"
+  tags:
+    - zabbix_agent
+
+- name: MySql | Ensure source IP is defined
+  ansible.builtin.fail:
+    msg: "Source IP not defined across all hosts."
+  when:
+    - source_ip__ is not defined
+  tags:
+    - zabbix_agent
+
+- name: MySql | Determine if this host is the first replica
+  ansible.builtin.set_fact:
+    replica_ip__: "{{ ansible_host }}"
+  when:
+    - replica_status__.query_result.0
+    - replica_status__.query_result.0.0.Source_Host == source_ip__
+  tags:
+    - zabbix_agent
+
+- name: MySql | Distribute replica IP to all hosts
+  ansible.builtin.set_fact:
+    replica_ip__: "{{ hostvars | dict2items | selectattr('value.replica_ip__', 'defined') | map(attribute='value.ansible_host') | first }}"
+  delegate_to: "{{ zabbix_agent_mysql_group[0] }}"
+  when: (hostvars | dict2items | selectattr('value.replica_ip__', 'defined') | list | length) > 0
+  tags:
+    - zabbix_agent
+
+- name: MySql | Ensure replica IP is defined
+  ansible.builtin.debug:
+    msg: "Replica IP not defined across all hosts."
+  when:
+    - replica_ip__ is not defined
+  tags:
+    - zabbix_agent
+
+- name: MySql | Determine roles (source, replica, secondary_replica)
+  ansible.builtin.set_fact:
+    mysql_role: |
+      {% if not replica_status__.query_result.0 %}
+        source
+      {% elif replica_status__.query_result.0.0.Source_Host == source_ip__ %}
+        replica
+      {% elif zabbix_agent_mysql_group | length == 3 and replica_status__.query_result.0.0.Source_Host == replica_ip__ %}
+        secondary_replica
+      {% else %}
+        unknown
+      {% endif %}
+  tags:
+    - zabbix_agent
+
+- name: MySql | Trim space from role
+  ansible.builtin.set_fact:
+    mysql_role: "{{ mysql_role.strip() }}"
+  tags:
+    - zabbix_agent
+
+- name: MySql | Debug role hosts
+  ansible.builtin.debug:
+    msg: "Host {{ inventory_hostname }} detected as {{ mysql_role }}."
+  tags:
+    - zabbix_agent
+
+- name: MySql | Set critical and warning lag duration for replica
+  ansible.builtin.set_fact:
+    zabbix_agent_critical_lag_duration_replica_general: "{{ zabbix_agent_critical_lag_duration_replica }}"
+    zabbix_agent_warning_lag_duration_replica_general: "{{ zabbix_agent_warning_lag_duration_replica }}"
+  when:
+    - mysql_role == 'replica'
+  tags:
+    - zabbix_agent
+
+- name: MySql | Set critical and warning lag duration for secondary replica
+  ansible.builtin.set_fact:
+    zabbix_agent_critical_lag_duration_replica_general: "{{ zabbix_agent_critical_lag_duration_secondary_replica }}"
+    zabbix_agent_warning_lag_duration_replica_general: "{{ zabbix_agent_warning_lag_duration_secondary_replica }}"
+  when:
+    - mysql_role == 'secondary_replica'
+  tags:
+    - zabbix_agent
+
+- name: MySql | Debug warning lag duration for replicas
+  ansible.builtin.debug:
+    msg: "Behind source replication delay: {{ zabbix_agent_warning_lag_duration_replica_general }}"
+  when:
+    - mysql_role == 'replica' or mysql_role == 'secondary_replica'
+  tags:
+    - zabbix_agent
+
+- name: MySql | Debug critical lag duration for replicas
+  ansible.builtin.debug:
+    msg: "Behind source replication delay: {{ zabbix_agent_critical_lag_duration_replica_general }}"
+  when:
+    - mysql_role == 'replica' or mysql_role == 'secondary_replica'
+  tags:
+    - zabbix_agent
+
+- name: MySql | Get secrets for zabbix MySQL
+  ansible.builtin.set_fact:
+    percona_mysql_secrets: >
+      {{
+        percona_mysql_secrets | default({}) |
+        combine(
+          lookup('community.hashi_vault.hashi_vault', 'secret={{ item }} token={{ VAULT_TOKEN }} url={{ vault_url }}')
+        )
+      }}
+  with_items: "{{ percona_mysql_secret_path }}"
+  when: percona_mysql_secret_path is defined
+  tags:
+    - zabbix_agent
+    - zabbix_agent_mysql_vars_check
+
+- name: MySql | Ensure zabbix my.cnf exist
+  ansible.builtin.template:
+    src: mysql/.my.cnf.j2
+    dest: /etc/zabbix/.my.cnf
+    owner: zabbix
+    group: zabbix
+    mode: '0400'
+  tags:
+    - zabbix_agent
+    - zabbix_agent_mysql_vars_check
+
+- name: MySql | Copy files for MySQL monitoring
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ item.dst }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  with_items:
+    - {src: mysql/mysql_status.sh, dst: /etc/zabbix/mysql_status.sh, mode: '0755'}
+    - {src: mysql/mysql_status.conf, dst: /etc/zabbix/zabbix_agent2.d/mysql_status.conf, mode: '0644'}
+    - {src: mysql/mysql_replication.sh, dst: /etc/zabbix/mysql_replication.sh, mode: '0755'}
+    - {src: mysql/mysql_vars_check.conf, dst: /etc/zabbix/zabbix_agent2.d/mysql_vars_check.conf, mode: '0644'}
+    - {src: mysql/mysql_disk_check.sh, dst: /etc/zabbix/mysql_disk_check.sh, mode: '0755'}
+  notify:
+    - Restart zabbix-agent2
+  tags:
+    - zabbix_agent
+    - zabbix_agent_mysql_vars_check

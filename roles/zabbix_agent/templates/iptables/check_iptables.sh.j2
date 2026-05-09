@@ -1,0 +1,15 @@
+#!/bin/bash
+
+case "$1" in
+  status)
+    if systemctl is-active --quiet netfilter-persistent.service || systemctl is-active --quiet iptables.service; then
+      echo 1
+    else
+      echo 0
+    fi
+    ;;
+  *)
+    echo "Usage: $0 status"
+    exit 1
+    ;;
+esac

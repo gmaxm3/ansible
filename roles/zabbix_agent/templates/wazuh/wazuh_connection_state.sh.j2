@@ -1,0 +1,13 @@
+#!/bin/bash
+
+ZABBIX_PROXY_IP="{{ zabbix_agent_server_ip }}"
+STATE_FILE="/var/ossec/var/run/wazuh-agentd.state"
+
+if [[ -f "$STATE_FILE" ]]; then
+    wazuh_state=$(grep ^status "$STATE_FILE" | sed -E "s/^status='([^']+)'.*/\1/")
+    [[ -z "$wazuh_state" ]] && wazuh_state="unknown"
+else
+    wazuh_state="No state file"
+fi
+
+zabbix_sender -s "{{ zabbix_agent_hostname }}" -z $ZABBIX_PROXY_IP -k wazuh.status -o "$wazuh_state"

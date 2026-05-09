@@ -1,0 +1,26 @@
+#!/bin/bash
+
+TOKEN="{{ zabbix_monitoring['graylog_zabbix_user_token'] }}"
+ZABBIX_PROXY_IP="{{ zabbix_agent_server_ip }}"
+ZABBIX_HOST="{{ zabbix_agent_hostname }}"
+
+json_output=$(
+  curl -s -u "$TOKEN:token" -H 'Accept: application/json' \
+    "http://127.0.0.1:9000/api/system/indices/index_sets" |
+  jq -c '.index_sets[] | {id, title}' |
+  while read -r entry; do
+    id=$(jq -r '.id' <<< "$entry")
+    title=$(jq -r '.title' <<< "$entry")
+
+    stats=$(curl -s -u "$TOKEN:token" -H 'Accept: application/json' \
+      "http://127.0.0.1:9000/api/system/indices/index_sets/$id/stats")
+
+    jq -n \
+      --arg title "$title" \
+      --argjson stats "$stats" \
+      '{title: $title} + $stats'
+  done | jq -c -s '.'
+)
+
+#echo "$json_output" | jq .
+zabbix_sender -s $ZABBIX_HOST -z $ZABBIX_PROXY_IP -k graylog_indices_json -o "$json_output"

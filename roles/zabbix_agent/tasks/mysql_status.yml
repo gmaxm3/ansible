@@ -1,0 +1,42 @@
+---
+- name: MySql | Get secrets for zabbix MySQL
+  ansible.builtin.set_fact:
+    percona_mysql_secrets: >
+      {{
+        percona_mysql_secrets | default({}) |
+        combine(
+          lookup('community.hashi_vault.hashi_vault', 'secret={{ item }} token={{ VAULT_TOKEN }} url={{ vault_url }}')
+        )
+      }}
+  with_items: "{{ percona_mysql_secret_path }}"
+  when: percona_mysql_secret_path is defined
+  tags:
+    - zabbix_agent
+    - zabbix_agent_mysql_vars_check
+
+- name: MySql | Ensure zabbix my.cnf exist
+  ansible.builtin.template:
+    src: mysql/.my.cnf.j2
+    dest: /etc/zabbix/.my.cnf
+    owner: zabbix
+    group: zabbix
+    mode: '0400'
+  tags:
+    - zabbix_agent
+    - zabbix_agent_mysql_vars_check
+
+- name: MySql | Copy files for MySQL monitoring
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ item.dst }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  with_items:
+    - {src: mysql/mysql_status.sh, dst: /etc/zabbix/mysql_status.sh, mode: '0755'}
+    - {src: mysql/mysql_status.conf, dst: /etc/zabbix/zabbix_agent2.d/mysql_status.conf, mode: '0644'}
+  notify:
+    - Restart zabbix-agent2
+  tags:
+    - zabbix_agent
+    - zabbix_agent_mysql_vars_check

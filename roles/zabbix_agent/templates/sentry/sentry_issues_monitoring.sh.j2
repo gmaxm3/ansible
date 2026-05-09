@@ -1,0 +1,17 @@
+#!/bin/bash
+
+DOMAIN="{{ sentry_url_prefix }}"
+ZABBIX_PROXY_IP="{{ zabbix_agent_server_ip }}"
+
+TOKEN="{{ zabbix_agent_monitoring_sentry_auth_token }}"
+
+TIME_RANGE="1m"
+
+ORGNAME="yellowstone"
+
+json_data=$(curl -s -X GET "$DOMAIN/api/0/organizations/$ORGNAME/issues/?project=-1&query=&referrer=issue-list&statsPeriod=$TIME_RANGE" -H "Authorization: Bearer $TOKEN"|jq  -r '.[] | {project_id: .project.id, project_name: .project.slug, shortId: .shortId, count: .count}')
+
+# Total errors by every projects
+result_json=$(echo "["; echo "$json_data" | jq -s 'map({project_id, project_name, count: (.count | tonumber)}) |  group_by(.project_id, .project_name) |  map({project_id: .[0].project_id, project_name: .[0].project_name, count: map(.count) | add}) |  .[]' | sed '$!s/}/},/'; echo "]")
+
+zabbix_sender -s "{{ zabbix_agent_hostname }}" -z $ZABBIX_PROXY_IP -k get.sentry-issues.json -o "${result_json[*]}"

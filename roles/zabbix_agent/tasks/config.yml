@@ -1,0 +1,405 @@
+---
+- name: Config | Get secrets for zabbix monitoring
+  ansible.builtin.set_fact:
+    zabbix_monitoring: >
+      {{
+        zabbix_monitoring | default({}) |
+        combine(
+          lookup('community.hashi_vault.hashi_vault', 'secret={{ item }} token={{ VAULT_TOKEN }} url={{ vault_url }}')
+        )
+      }}
+  with_items: "{{ zabbix_agent_monitoring_creds_vault_path }}"
+  when:
+    - zabbix_agent_monitoring_creds_vault_path is defined
+  tags:
+    - zabbix_agent
+
+- name: Config | Set API token
+  ansible.builtin.set_fact:
+    ansible_zabbix_auth_key: "{{ zabbix_agent_monitoring_zabbix_user_api }}"
+  when: conf_host_in_zabbix is defined
+  tags:
+    - zabbix_agent_macro
+    - zabbix_agent_trigger
+    - zabbix_agent
+
+- name: Config | Ensure host have template, groups and macros
+  vars:
+    ansible_network_os: community.zabbix.zabbix
+    ansible_connection: httpapi
+    ansible_httpapi_port: 443
+    ansible_httpapi_use_ssl: true
+    ansible_httpapi_validate_certs: true
+    ansible_zabbix_url_path: '/'
+    ansible_host: "{{ zabbix_agent_server_host }}"
+  community.zabbix.zabbix_hostmacro:
+    host_name: "{{ item.host_name }}"
+    macro_name: "{{ item.macro_name }}"
+    macro_value: "{{ item.macro_value }}"
+    macro_description: "{{ item.macro_description }}"
+#    macro_type: "{{ item.macro_type | default('text') }}"
+    state: present
+  with_items: "{{ conf_host_in_zabbix }}"
+  when: conf_host_in_zabbix is defined
+  become: false
+  tags:
+    - zabbix_agent
+    - zabbix_agent_macro
+
+- name: Config | Ensure host has triggers
+  vars:
+    ansible_network_os: community.zabbix.zabbix
+    ansible_connection: httpapi
+    ansible_httpapi_port: 443
+    ansible_httpapi_use_ssl: true
+    ansible_httpapi_validate_certs: true
+    ansible_zabbix_url_path: '/'
+    ansible_host: "{{ zabbix_agent_server_host }}"
+  community.zabbix.zabbix_trigger:
+    host_name: "{{ item.host_name }}"
+    name: "{{ item.trigger_name }}"
+    desc: "{{ item.trigger_description | default('') }}"
+    dependencies: "{{ item.trigger_dependencies | default([]) }}"
+    params:
+      expression: "{{ item.trigger_expression }}"
+      severity: "{{ item.trigger_priority | default('average') }}"
+      comments: "{{ item.trigger_comments | default('') }}"
+      event_name: "{{ item.trigger_event_name | default('') }}"
+    state: present
+  with_items: "{{ conf_triggers_in_zabbix }}"
+  when: conf_triggers_in_zabbix is defined
+  become: false
+  ## Problem with --check in Community.zabbix.zabbix_trigger module https://github.com/ansible-collections/community.zabbix/issues/1520
+  changed_when: false
+  tags:
+    - zabbix_agent_trigger
+    - zabbix_agent
+
+- name: Config | Get secrets for zabbix
+  ansible.builtin.set_fact:
+    zabbix_vault_cred:
+      "{{ lookup('community.hashi_vault.hashi_vault', 'secret={{ zabbix_secret_path }} token={{ VAULT_TOKEN }} url={{ vault_url }}') }}"
+  when: zabbix_secret_path is defined
+  tags:
+    - zabbix_agent
+
+- name: Config | Generate zabbix_agent2.conf (Ubuntu)
+  ansible.builtin.template:
+    src: zabbix_agent2.conf.j2
+    dest: /etc/zabbix/zabbix_agent2.conf
+    owner: root
+    group: root
+    mode: '0644'
+  notify:
+    - Restart zabbix-agent2
+  tags:
+    - zabbix_agent
+
+- name: Config | Copy files for openvpn monitoring
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ item.dst }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  with_items:
+    - {src: 'templates/openvpn/check_vpn_torrents.sh.j2', dst: '/usr/local/bin/check_vpn_torrents.sh', mode: '0755'}
+    - {src: 'templates/openvpn/openvpn_status.py.j2', dst: '/usr/local/bin/openvpn_status.py', mode: '0755'}
+    - {src: 'templates/openvpn/openvpn.conf.j2', dst: '/etc/zabbix/zabbix_agent2.d/openvpn.conf', mode: '0644'}
+  when: zabbix_agent_metadata_list | select('match', 'openvpn') | list | length > 0
+  notify:
+    - Restart zabbix-agent2
+  tags:
+    - zabbix_agent
+
+- name: Config | Copy files for Apache monitoring
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ item.dst }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  with_items:
+    - {src: apache/apache.sh, dst: /etc/zabbix/apache.sh, mode: '0755'}
+    - {src: apache/apache.conf, dst: /etc/zabbix/zabbix_agent2.d/apache.conf, mode: '0644'}
+  when: >
+        zabbix_agent_metadata_list | select('match', 'apache.*') | list | length > 0
+  notify:
+    - Restart zabbix-agent2
+  tags:
+    - zabbix_agent
+
+- name: Config | Copy files for iptables monitoring
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ item.dst }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  with_items:
+    - {src: 'templates/iptables/check_iptables.sh.j2', dst: '/etc/zabbix/check_iptables.sh', mode: '0755'}
+    - {src: 'templates/iptables/iptables.conf.j2', dst: '/etc/zabbix/zabbix_agent2.d/iptables.conf', mode: '0644'}
+  when: >
+    zabbix_agent_metadata_list | select('match', 'iptables.*') | list | length > 0
+  notify:
+    - Restart zabbix-agent2
+  tags:
+    - zabbix_agent
+
+- name: Config | Copy files for Supervisord monitoring
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ item.dst }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  with_items:
+    - {src: supervisord/supervisord_status.sh, dst: /etc/zabbix/supervisord_status.sh, mode: '0755'}
+    - {src: supervisord/supervisord_status.conf, dst: /etc/zabbix/zabbix_agent2.d/supervisord_status.conf, mode: '0644'}
+  when: >
+        zabbix_agent_metadata_list | select('match', 'supervisord.*') | list | length > 0
+  notify:
+    - Restart zabbix-agent2
+  tags:
+    - zabbix_agent
+
+- name: Config | Ensure clickhouse_check.sh exist
+  ansible.builtin.template:
+    src: clickhouse/clickhouse_check.sh.j2
+    dest: /etc/zabbix/clickhouse_check.sh
+    owner: root
+    group: root
+    mode: '0755'
+  when: >
+        zabbix_agent_metadata_list | select('match', 'clickhouse.*') | list | length > 0
+  tags:
+    - zabbix_agent
+
+- name: Config | Copy files for Clickhouse monitoring
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ item.dst }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  with_items:
+    - {src: clickhouse/clickhouse_check.conf, dst: /etc/zabbix/zabbix_agent2.d/clickhouse_check.conf, mode: '0644'}
+  when: >
+        zabbix_agent_metadata_list | select('match', 'clickhouse.*') | list | length > 0
+  notify:
+    - Restart zabbix-agent2
+  tags:
+    - zabbix_agent
+
+- name: Config | Copy files for Graylog delivery monitoring
+  ansible.builtin.template:
+    src: graylog/graylog_json.sh.j2
+    dest: "/etc/zabbix/graylog_json.sh"
+    owner: root
+    group: root
+    mode: '0755'
+  when:
+    - zabbix_agent_metadata_list | select('match', 'graylog_delivery_check.*') | list | length > 0
+    - zabbix_agent_graylog_delivery_check is defined
+  tags:
+    - zabbix_agent
+
+- name: Config | Ensure Graylog delivery monitoring cronjob present
+  ansible.builtin.cron:
+    name: 'graylog_delivery_monitoring'
+    minute: '0'
+    hour: '9'
+    day: '*'
+    month: '*'
+    weekday: '*'
+    job: "/etc/zabbix/graylog_json.sh > /dev/null 2>&1"
+  when:
+    - zabbix_agent_metadata_list | select('match', 'graylog_delivery_check.*') | list | length > 0
+    - zabbix_agent_graylog_delivery_check is defined
+  tags:
+    - zabbix_agent
+
+- name: Config | Copy files for check ssl monitoring
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ item.dst }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  with_items:
+    - {src: check-ssl/check-ssl.sh, dst: /etc/zabbix/check-ssl.sh, mode: '0755'}
+    - {src: check-ssl/check-ssl.conf, dst: /etc/zabbix/zabbix_agent2.d/check-ssl.conf, mode: '0644'}
+  when: >
+        zabbix_agent_metadata_list | select('match', 'check-ssl.*') | list | length > 0
+  notify:
+    - Restart zabbix-agent2
+  tags:
+    - zabbix_agent
+
+- name: Config | Copy sentry monitoring scripts
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dst }}"
+    owner: root
+    group: root
+    mode: '0755'
+  with_items:
+    - { src: sentry/sentry_project_size_monitoring.sh.j2, dst: /etc/zabbix/sentry_project_size_monitoring.sh, mode: '0755' }
+    - { src: sentry/sentry_issues_monitoring.sh.j2, dst: /etc/zabbix/sentry_issues_monitoring.sh, mode: '0755' }
+  when:
+    - zabbix_agent_metadata_list | select('match', 'sentry.*') | list | length > 0
+  tags:
+    - zabbix_agent
+
+- name: Ensure sentry monitoring scripts cronjob present
+  ansible.builtin.cron:
+    name: '{{ item.name }}'
+    minute: '{{ item.minute }}'
+    hour: '{{ item.hour }}'
+    day: '*'
+    month: '*'
+    weekday: '*'
+    job: "{{ item.job }}"
+  with_items:
+    - { hour: '*', minute: '*/1', name: sentry_issues_monitoring, job: /etc/zabbix/sentry_issues_monitoring.sh > /dev/null 2>&1 }
+    - { hour: '*/1', minute: '0', name: sentry_project_size_monitoring, job: /etc/zabbix/sentry_project_size_monitoring.sh > /dev/null 2>&1 }
+  when:
+    - zabbix_agent_metadata_list | select('match', 'sentry.*') | list | length > 0
+  tags:
+    - zabbix_agent
+
+- name: Config | Copy wazuh agent monitoring scripts on wazuh manager
+  ansible.builtin.template:
+    src: wazuh/wazuh_agent_control.sh.j2
+    dest: "/etc/zabbix/wazuh_agent_control.sh"
+    owner: root
+    group: root
+    mode: '0755'
+  when:
+    - zabbix_agent_metadata_list | select('match', 'wazuh_agent_control.*') | list | length > 0
+  tags:
+    - zabbix_agent
+
+- name: Config | Ensure wazuh agent monitoring cronjob present on wazuh manager
+  ansible.builtin.cron:
+    name: 'wazuh_agent_status'
+    minute: '*/5'
+    hour: '*'
+    day: '*'
+    month: '*'
+    weekday: '*'
+    job: "/etc/zabbix/wazuh_agent_control.sh > /dev/null 2>&1"
+  when:
+    - zabbix_agent_metadata_list | select('match', 'wazuh_agent_control.*') | list | length > 0
+  tags:
+    - zabbix_agent
+
+- name: Config | Copy wazuh agent monitoring scripts on wazuh agent
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dst }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  with_items:
+    - { src: wazuh/wazuh_connection_state.sh.j2, dst: /etc/zabbix/wazuh_connection_state.sh, mode: '0755' }
+    - { src: wazuh/wazuh_version.sh.j2, dst: /etc/zabbix/wazuh_version.sh, mode: '0755' }
+  when:
+    - not (zabbix_agent_no_wazuh_agent_monitoring | default(false) | bool)
+  tags:
+    - zabbix_agent
+
+- name: Config | Ensure wazuh agent monitoring cronjob present on wazuh agent
+  ansible.builtin.cron:
+    name: '{{ item.name }}'
+    minute: '{{ item.minute }}'
+    hour: '{{ item.hour }}'
+    day: '*'
+    month: '*'
+    weekday: '*'
+    job: "{{ item.job }}"
+  with_items:
+    - { hour: '*/3', minute: '0', name: wazuh_agent_version, job: /etc/zabbix/wazuh_version.sh > /dev/null 2>&1 }
+    - { hour: '*', minute: '*/30', name: wazuh_agent_status, job: /etc/zabbix/wazuh_connection_state.sh > /dev/null 2>&1 }
+  when:
+    - not (zabbix_agent_no_wazuh_agent_monitoring | default(false) | bool)
+  tags:
+    - zabbix_agent
+
+- name: Config | Copy files for Logstash monitoring
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ item.dst }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  with_items:
+    - {src: logstash/logstash_pipelines_stats.py, dst: /etc/zabbix/logstash_pipelines_stats.py, mode: '0755'}
+    - {src: logstash/logstash_pipelines.py, dst: /etc/zabbix/logstash_pipelines.py, mode: '0755'}
+    - {src: logstash/logstash.conf, dst: /etc/zabbix/zabbix_agent2.d/logstash.conf, mode: '0644'}
+  when: >
+    zabbix_agent_metadata_list | select('match', 'logstash.*') | list | length > 0
+  notify:
+    - Restart zabbix-agent2
+  tags:
+    - zabbix_agent
+
+- name: Config | Copy files for VPS-CC monitoring
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ item.dst }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  with_items:
+    - {src: vps-cc/vps_cc_check.conf, dst: /etc/zabbix/zabbix_agent2.d/vps_cc_check.conf, mode: '0644'}
+  when: >
+        zabbix_agent_metadata_list | select('match', 'vps_cc.*') | list | length > 0
+  notify:
+    - Restart zabbix-agent2
+  tags:
+    - zabbix_agent
+
+- name: Config | Force all notified handlers to run at this point
+  ansible.builtin.meta: flush_handlers
+  tags:
+    - zabbix_agent
+
+- name: Install agent2-plugin
+  ansible.builtin.apt:
+    name: "{{ (zabbix_agent_plugin | default([])) | flatten }}"
+    state: present
+  become: true
+  notify:
+    - Restart zabbix-agent2
+  when:
+    - (zabbix_agent_plugin | default([])) | length > 0
+  tags:
+    - zabbix_agent
+
+- name: Config | Docker monitoring
+  ansible.builtin.user:
+    name: zabbix
+    groups: docker
+    append: true
+  when:
+    - zabbix_agent_metadata_list | select('match', 'docker') | list | length > 0
+  tags:
+    - zabbix_agent
+
+- name: Config | Copy files for Influxdb monitoring
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ item.dst }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  with_items:
+    - {src: influxdb/influxdb.sh, dst: /etc/zabbix/influxdb.sh, mode: '0755'}
+    - {src: influxdb/influxdb.conf, dst: /etc/zabbix/zabbix_agent2.d/influxdb.conf, mode: '0644'}
+  when: >
+        zabbix_agent_metadata_list | select('match', 'influxdb.*') | list | length > 0
+  notify:
+    - Restart zabbix-agent2
+  tags:
+    - zabbix_agent

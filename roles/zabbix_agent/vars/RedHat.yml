@@ -1,0 +1,2 @@
+---
+zabbix_agent_gpg_key__: /etc/pki/rpm-gpg/RPM-GPG-KEY-zabbix-official

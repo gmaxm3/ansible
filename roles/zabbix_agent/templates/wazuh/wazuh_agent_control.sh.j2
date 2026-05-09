@@ -1,0 +1,9 @@
+#!/bin/bash
+
+ZABBIX_PROXY_IP="{{ zabbix_agent_server_ip }}"
+
+json_data=$(/var/ossec/bin/agent_control -l -j | jq -c '.data')
+
+#printf '%s\n' "$json_data"
+
+zabbix_sender -s "{{ zabbix_agent_hostname }}" -z $ZABBIX_PROXY_IP -k get.wazuh-agent-control.json -o "${json_data[*]}"

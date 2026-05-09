@@ -1,0 +1,12 @@
+---
+zabbix_agent_server_host: 'zabbix.sysenv.net'
+zabbix_agent_main_version: 6.0
+zabbix_agent_metadata_list: # keeping this variables clean, add data in hosts or groups vars
+  - {}
+zabbix_agent_mysql_group: "{{ ansible_play_hosts }}"  # перевизначаєм, щоб не вказувати в тасках назву групи, а використовувати змінну
+zabbix_agent_critical_lag_duration_replica: 600
+zabbix_agent_warning_lag_duration_replica: 60
+zabbix_agent_critical_lag_duration_secondary_replica: 5400
+zabbix_agent_warning_lag_duration_secondary_replica: 4200
+zabbix_agent_critical_lag_duration_replica_general: 0
+zabbix_agent_warning_lag_duration_replica_general: 0

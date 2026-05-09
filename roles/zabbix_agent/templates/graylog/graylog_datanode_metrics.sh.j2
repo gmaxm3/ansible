@@ -1,0 +1,53 @@
+#!/bin/bash
+
+ZABBIX_PROXY_IP="{{ zabbix_agent_server_ip }}"
+ZABBIX_HOST="{{ zabbix_agent_hostname }}"
+
+cluster_data=$(curl -s --cert /etc/ssl/graylog/graylog.crt --key /etc/ssl/graylog/graylog.key --cacert /etc/ssl/graylog/graylog_ca.crt  https://localhost:9200/_cluster/health?pretty=true)
+
+local_node_data=$(curl -s --cert /etc/ssl/graylog/graylog.crt --key /etc/ssl/graylog/graylog.key --cacert /etc/ssl/graylog/graylog_ca.crt https://localhost:9200/_nodes/_local/stats)
+
+cluster_settings=$(curl -s --cert /etc/ssl/graylog/graylog.crt --key /etc/ssl/graylog/graylog.key --cacert /etc/ssl/graylog/graylog_ca.crt "https://localhost:9200/_cluster/settings?flat_settings=true&include_defaults=true")
+
+declare -A METRICS
+
+METRICS[cluster_status]=$(jq -r '.status' <<< "$cluster_data")
+METRICS[number_of_data_nodes]=$(jq -r '.number_of_data_nodes' <<< "$cluster_data")
+METRICS[active_primary_shards]=$(jq -r '.active_primary_shards' <<< "$cluster_data")
+METRICS[active_shards]=$(jq -r '.active_shards' <<< "$cluster_data")
+METRICS[relocating_shards]=$(jq -r '.relocating_shards' <<< "$cluster_data")
+METRICS[initializing_shards]=$(jq -r '.initializing_shards' <<< "$cluster_data")
+METRICS[unassigned_shards]=$(jq -r '.unassigned_shards' <<< "$cluster_data")
+METRICS[delayed_unassigned_shards]=$(jq -r '.delayed_unassigned_shards' <<< "$cluster_data")
+METRICS[active_shards_percent_as_number]=$(jq -r '.active_shards_percent_as_number' <<< "$cluster_data")
+
+METRICS[indexing_operations_total]=$(jq -r '.nodes | to_entries[0].value.indices.indexing.index_total' <<< "$local_node_data")
+METRICS[indexing_operations_failed]=$(jq -r '.nodes | to_entries[0].value.indices.indexing.index_failed' <<< "$local_node_data")
+METRICS[heap_used]=$(jq '.nodes | to_entries[0].value.jvm.mem.heap_used_in_bytes' <<< "$local_node_data")
+METRICS[heap_max]=$(jq '.nodes | to_entries[0].value.jvm.mem.heap_max_in_bytes' <<< "$local_node_data")
+METRICS[heap_used_percent]=$(jq '.nodes | to_entries[0].value.jvm.mem.heap_used_percent' <<< "$local_node_data")
+
+METRICS[opensearch_watermark_units_of_measurement]=$(jq -r '.defaults["cluster.routing.allocation.disk.watermark.low"]' <<< "$cluster_settings" | grep -o '[a-z%]*$')
+
+if [[ "${METRICS[opensearch_watermark_units_of_measurement]}" == "%" ]]; then
+    METRICS[opensearch_watermark_low]=$(jq -r '.defaults["cluster.routing.allocation.disk.watermark.low"]' <<< "$cluster_settings" | sed 's/%//')
+    METRICS[opensearch_watermark_high]=$(jq -r '.defaults["cluster.routing.allocation.disk.watermark.high"]' <<< "$cluster_settings" | sed 's/%//')
+    METRICS[opensearch_watermark_flood]=$(jq -r '.defaults["cluster.routing.allocation.disk.watermark.flood_stage"]' <<< "$cluster_settings" | sed 's/%//')
+    METRICS[disk_utilization_precent_or_avail_gb]=$(curl -s --cert /etc/ssl/graylog/graylog.crt --key /etc/ssl/graylog/graylog.key --cacert /etc/ssl/graylog/graylog_ca.crt "https://localhost:9200/_cat/nodes?h=name,disk.used_percent" | grep $(hostname) | awk '{print $2}')
+elif [[ "${METRICS[opensearch_watermark_units_of_measurement]}" == "gb" ]]; then
+    METRICS[opensearch_watermark_low]=$(jq -r '.defaults["cluster.routing.allocation.disk.watermark.low"]' <<< "$cluster_settings" | sed 's/gb$//')
+    METRICS[opensearch_watermark_high]=$(jq -r '.defaults["cluster.routing.allocation.disk.watermark.high"]' <<< "$cluster_settings" | sed 's/gb$//')
+    METRICS[opensearch_watermark_flood]=$(jq -r '.defaults["cluster.routing.allocation.disk.watermark.flood_stage"]' <<< "$cluster_settings" | sed 's/gb$//')
+    METRICS[disk_utilization_precent_or_avail_gb]=$(curl -s --cert /etc/ssl/graylog/graylog.crt --key /etc/ssl/graylog/graylog.key --cacert /etc/ssl/graylog/graylog_ca.crt "https://localhost:9200/_cat/nodes?h=name,disk.avail&bytes=gb" | grep $(hostname) | awk '{print $2}')
+fi
+
+# only for debug
+#for key in "${!METRICS[@]}"; do
+#    echo "$key = ${METRICS[$key]}"
+#done
+
+zabbix_sender -z "$ZABBIX_PROXY_IP" -s "$ZABBIX_HOST" -i <(
+  for key in "${!METRICS[@]}"; do
+    echo "$ZABBIX_HOST datanode.${key} ${METRICS[$key]}"
+  done
+)

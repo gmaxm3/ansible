@@ -1,0 +1,23 @@
+def count_online_users(status_log_path):
+    with open(status_log_path, 'r') as log_file:
+        lines = log_file.readlines()
+
+    client_list_started = False
+    user_count = 0
+
+    for line in lines:
+        if "CLIENT LIST" in line:
+            client_list_started = True
+            continue
+        if "ROUTING TABLE" in line:
+            break
+        if client_list_started and line.strip() and not line.startswith("Common Name"):
+            # Check if the line contains exactly 5 comma-separated values (client entries have 5 fields)
+            if len(line.split(',')) == 5:
+                user_count += 1
+
+    return user_count
+
+status_log_path = "/var/log/openvpn/openvpn-status.log"
+online_users = count_online_users(status_log_path)
+print(f"{online_users}")
